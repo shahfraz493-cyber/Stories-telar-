@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="ur" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>کہانی گو - Storyteller App</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      margin: 0;
+      padding: 16px;
+      background: #f3f4f6;
+      color: #111827;
+      max-width: 600px;
+      margin-inline: auto;
+    }
+    .card {
+      background: #ffffff;
+      border-radius: 14px;
+      padding: 16px;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.06);
+      margin-bottom: 16px;
+    }
+    h1 { font-size: 1.4rem; margin: 0 0 12px; color: #1d4ed8; text-align: center; }
+    input[type="text"], textarea, select {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid #d1d5db;
+      border-radius: 10px;
+      font-size: 1rem;
+      margin-bottom: 10px;
+      background: #fff;
+    }
+    textarea { height: 180px; resize: vertical; line-height: 1.7; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+    button {
+      flex: 1;
+      min-width: 90px;
+      padding: 11px 14px;
+      border: none;
+      border-radius: 10px;
+      font-size: 0.95rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-play { background: #16a34a; color: #fff; }
+    .btn-stop { background: #dc2626; color: #fff; }
+    .btn-save { background: #2563eb; color: #fff; }
+    .btn-file { background: #4b5563; color: #fff; }
+    .btn-del { background: #ef4444; color: #fff; flex: 0; padding: 6px 10px; font-size: 0.85rem; }
+    .slider-box { margin: 10px 0; font-size: 0.9rem; }
+    input[type="range"] { width: 100%; }
+    .status {
+      font-size: 0.85rem;
+      color: #4b5563;
+      background: #eff6ff;
+      padding: 8px 10px;
+      border-radius: 8px;
+      margin-bottom: 10px;
+    }
+    .story-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 10px;
+      border-bottom: 1px solid #e5e7eb;
+      gap: 8px;
+    }
+    .story-title {
+      flex: 1;
+      cursor: pointer;
+      font-weight: 600;
+      color: #1f2937;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="card">
+    <h1>📖 کہانی گو (Storyteller)</h1>
+    <div id="status" class="status">تیار ہے — کہانی لکھیں یا پیسٹ کریں</div>
+
+    <input type="text" id="storyTitle" placeholder="کہانی کا عنوان لکھیں..." />
+    <textarea id="storyText" placeholder="یہاں اپنی اردو یا انگریزی کہانی لکھیں یا پیسٹ کریں..."></textarea>
+
+    <label style="font-size:0.85rem; font-weight:600;">آواز منتخب کریں (Voice):</label>
+    <select id="voiceSelect"></select>
+
+    <div class="slider-box">
+      <label>آواز کی رفتار (Speed): <span id="rateVal">1.0</span>x</label>
+      <input type="range" id="rateRange" min="0.5" max="2" step="0.1" value="1" />
+    </div>
+
+    <div class="row">
+      <button class="btn-play" onclick="playStory()">▶ سنیں (Play)</button>
+      <button class="btn-stop" onclick="stopStory()">⏹ روکیں (Stop)</button>
+    </div>
+
+    <div class="row">
+      <button class="btn-save" onclick="saveStory()">💾 محفوظ کریں</button>
+      <button class="btn-file" onclick="document.getElementById('fileInput').click()">📂 .txt فائل</button>
+      <input type="file" id="fileInput" accept=".txt" style="display:none" onchange="loadTxtFile(event)" />
+    </div>
+  </div>
+
+  <div class="card">
+    <h2 style="font-size:1.1rem; margin:0 0 10px;">📚 محفوظ شدہ کہانیاں</h2>
+    <div id="storyList"></div>
+  </div>
+
+  <script>
+    const synth = window.speechSynthesis;
+    const voiceSelect = document.getElementById('voiceSelect');
+    const rateRange = document.getElementById('rateRange');
+    const rateVal = document.getElementById('rateVal');
+    const statusEl = document.getElementById('status');
+    let voices = [];
+    let chunks = [];
+    let currentChunk = 0;
+    let isPlaying = false;
+
+    rateRange.oninput = () => { rateVal.textContent = rateRange.value; };
+
+    function populateVoices() {
+      voices = synth.getVoices();
+      voiceSelect.innerHTML = '';
+      if (!voices.length) {
+        const opt = document.createElement('option');
+        opt.textContent = 'ڈیفالٹ فون وائس (Default)';
+        voiceSelect.appendChild(opt);
+        return;
+      }
+      voices.forEach((v, idx) => {
+        const opt = document.createElement('option');
+        opt.value = idx;
+        opt.textContent = `${v.name} (${v.lang})`;
+        if (v.lang.toLowerCase().includes('ur') || v.lang.toLowerCase().includes('hi')) {
+          opt.selected = true;
+        }
+        voiceSelect.appendChild(opt);
+      });
+    }
+
+    populateVoices();
+    if (speechSynthesis.onvoiceschanged !== undefined) {
+      speechSynthesis.onvoiceschanged = populateVoices;
+    }
+
+    // لمبی کہانی کو چھوٹے جملوں میں بانٹنے کا فنکشن تاکہ اینڈرائیڈ پر آواز نہ رکے
+    function splitTextIntoChunks(text) {
+      return text
+        .split(/(?<=[۔\.!\?\n])\s+/)
+        .map(s => s.trim())
+        .filter(s => s.length > 0);
+    }
+
+    function speakNextChunk() {
+      if (!isPlaying || currentChunk >= chunks.length) {
+        isPlaying = false;
+        statusEl.textContent = 'کہانی مکمل ہو گئی۔';
+        return;
+      }
+
+      const utter = new SpeechSynthesisUtterance(chunks[currentChunk]);
+      if (voices[voiceSelect.value]) {
+        utter.voice = voices[voiceSelect.value];
+        utter.lang = voices[voiceSelect.value].lang;
+      }
+      utter.rate = parseFloat(rateRange.value);
+
+      statusEl.textContent = `پڑھا جا رہا ہے... (${currentChunk + 1} / ${chunks.length})`;
+
+      utter.onend = () => {
+        currentChunk++;
+        speakNextChunk();
+      };
+
+      utter.onerror = (e) => {
+        isPlaying = false;
+        statusEl.textContent = 'آواز چلانے میں مسئلہ: فون کی TTS سیٹنگ چیک کریں۔';
+      };
+
+      synth.speak(utter);
+    }
+
+    function playStory() {
+      const text = document.getElementById('storyText').value.trim();
+      if (!text) {
+        statusEl.textContent = 'پہلے کوئی کہانی لکھیں یا منتخب کریں!';
+        return;
+      }
+      stopStory();
+      chunks = splitTextIntoChunks(text);
+      currentChunk = 0;
+      isPlaying = true;
+      speakNextChunk();
+    }
+
+    function stopStory() {
+      isPlaying = false;
+      synth.cancel();
+      statusEl.textContent = 'روک دیا گیا ہے۔';
+    }
+
+    function loadTxtFile(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        document.getElementById('storyText').value = e.target.result;
+        if (!document.getElementById('storyTitle').value) {
+          document.getElementById('storyTitle').value = file.name.replace('.txt', '');
+        }
+        statusEl.textContent = 'فائل لوڈ ہو گئی ہے!';
+      };
+      reader.readAsText(file);
+    }
+
+    function getStories() {
+      return JSON.parse(localStorage.getItem('kahani_library') || '{}');
+    }
+
+    function saveStory() {
+      const title = document.getElementById('storyTitle').value.trim();
+      const text = document.getElementById('storyText').value.trim();
+      if (!title || !text) {
+        statusEl.textContent = 'محفوظ کرنے کے لیے عنوان اور کہانی دونوں لکھیں!';
+        return;
+      }
+      const stories = getStories();
+      stories[title] = text;
+      localStorage.setItem('kahani_library', JSON.stringify(stories));
+      renderStories();
+      statusEl.textContent = `"${title}" محفوظ ہو گئی!`;
+    }
+
+    function deleteStory(title) {
+      const stories = getStories();
+      delete stories[title];
+      localStorage.setItem('kahani_library', JSON.stringify(stories));
+      renderStories();
+      statusEl.textContent = `"${title}" ڈیلیٹ کر دی گئی۔`;
+    }
+
+    function openStory(title) {
+      const stories = getStories();
+      document.getElementById('storyTitle').value = title;
+      document.getElementById('storyText').value = stories[title] || '';
+      statusEl.textContent = `"${title}" کھولی گئی۔`;
+    }
+
+    function renderStories() {
+      const listEl = document.getElementById('storyList');
+      const stories = getStories();
+      const keys = Object.keys(stories);
+      if (!keys.length) {
+        listEl.innerHTML = '<div style="color:#6b7280; font-size:0.9rem;">ابھی کوئی کہانی محفوظ نہیں ہے۔</div>';
+        return;
+      }
+      listEl.innerHTML = '';
+      keys.forEach(title => {
+        const div = document.createElement('div');
+        div.className = 'story-item';
+        div.innerHTML = `
+          <span class="story-title" onclick="openStory('${title.replace(/'/g, "\\'")}')">📄 ${title}</span>
+          <button class="btn-del" onclick="deleteStory('${title.replace(/'/g, "\\'")}')">🗑</button>
+        `;
+        listEl.appendChild(div);
+      });
+    }
+
+    renderStories();
+  </script>
+</body>
+</html>
